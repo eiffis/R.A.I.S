@@ -15,14 +15,22 @@ find_package(geometry_msgs REQUIRED)
 add_executable(lidarListener src/lidarListener.cpp)
 ament_target_dependencies(lidarListener rclcpp sensor_msgs)
 
+add_executable(velocityPublisher src/velocityPublisher.cpp)
+ament_target_dependencies(velocityPublisher rclcpp geometry_msgs)
 
 target_include_directories(lidarListener PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>
 )
 
+target_include_directories(velocityPublisher PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>
+)
+
 install(TARGETS
   lidarListener
+  velocityPublisher
   DESTINATION lib/${PROJECT_NAME}
 )
 
