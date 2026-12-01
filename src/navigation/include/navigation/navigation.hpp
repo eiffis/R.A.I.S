@@ -1,8 +1,12 @@
 #pragma once
 #include "rclcpp/rclcpp.hpp"
 #include <memory>
+#include <cmath>
+
 #include "sensor_msgs/msg/laser_scan.hpp"
 #include "geometry_msgs/msg/twist.hpp"
+#include "nav_msgs/msg/odometry.hpp"
+
 #include "common/linearMath.hpp"
 
 enum class State {
@@ -24,7 +28,10 @@ class Navigation : public rclcpp::Node
         Navigation() : Node("navigation_node")
         {
             _velPublisher = this->create_publisher<geometry_msgs::msg::Twist>("/cmd_vel", 10);
+
             _laserSubscription = this->create_subscription<sensor_msgs::msg::LaserScan>("/scan", rclcpp::SensorDataQoS(), std::bind(&Navigation::scanCallback, this, std::placeholders::_1));
+            _odomSubscription = this->create_subscription<nav_msgs::msg::Odometry>("/chassis/odom", rclcpp::SensorDataQoS(), std::bind(&Navigation::odomCallback, this, std::placeholders::_1));
+
             _controlTimer = this->create_wall_timer(std::chrono::milliseconds(500), std::bind(&Navigation::controlLoop, this));
             _state = State::SEARCH;
         }
@@ -46,14 +53,63 @@ class Navigation : public rclcpp::Node
             RCLCPP_INFO(this->get_logger(), "angular: {x: %f, y: %f, z: %f}\n", angularSpeed.getX(), angularSpeed.getY(), angularSpeed.getZ());
             _velPublisher->publish(message);
         }
+        void avoidObstacle()
+        {
+            if (!_hasOdometry){
+                return;
+            }
+            if (!_isTurning) {
+                _startYaw = _currentYawAngle;
+                _isTurning = true;
+            }
+            geometry_msgs::msg::Twist cmd;
+            double delta = std::atan2(std::sin(_currentYawAngle - _startYaw), std::cos(_currentYawAngle - _startYaw));
+            if (std::abs(delta) < M_PI_2) {
+                cmd.linear.x = 0.0;
+                cmd.linear.y = 0.6;
+            } else {
+                cmd.linear.x = 0.0;
+                cmd.linear.y = 0.0;
+            }
+            _velPublisher->publish(cmd);
+        }
+
+        void stop()
+        {
+            RCLCPP_INFO(this->get_logger(), "Danger détecté, arrêt des moteurs");
+            geometry_msgs::msg::Twist cmd;
+            cmd.angular.x = 0.0;
+            cmd.angular.y = 0.0;
+            cmd.angular.z = 0.0;
+            cmd.linear.x = 0.0;
+            cmd.linear.y = 0.0;
+            cmd.linear.z = 0.0;
+            _velPublisher->publish(cmd);
+        }
         void controlLoop()
         {
             switch (_state) {
                 case State::SEARCH:
                     moveForward();
+                    break;
                 case State::AVOID:
-                    // Faire une fonction qui tourne à 90deg check et appelle move forward, sinon recheck
+                    avoidObstacle();
+                    break;
+                case State::FOLLOW:
+                    break;
+                    // Faire suivre en fonction du déplacement de la cible
+                case State::STOP:
+                    stop();
+                    break;
+                    // Tout arreter
             }
+            return;
+        }
+        void odomCallback(const nav_msgs::msg::Odometry::SharedPtr message)
+        {
+            const auto quaternion = message->pose.pose.orientation;
+            _currentYawAngle = std::atan2(2.0f * (quaternion.w * quaternion.y) + (quaternion.x * quaternion.z), 1.0f - (2.0f * ((quaternion.y * quaternion.y) + (quaternion.z * quaternion.z))));
+            _hasOdometry = true;
         }
         void scanCallback(const sensor_msgs::msg::LaserScan::SharedPtr message)
         {
@@ -74,11 +130,18 @@ class Navigation : public rclcpp::Node
                     _state = State::AVOID;
                     break;
 				}
+                _distance.minRange = static_cast<float>(range);
 			}
         }
         rclcpp::Subscription<sensor_msgs::msg::LaserScan>::SharedPtr _laserSubscription;
+        rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr _odomSubscription;
         rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr _velPublisher;
         rclcpp::TimerBase::SharedPtr _controlTimer;
+
         minimalDistance _distance;
         State _state;
+        double _currentYawAngle;
+        double _startYaw;
+        bool _hasOdometry;
+        bool _isTurning;
 };
