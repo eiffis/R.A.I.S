@@ -37,6 +37,27 @@ class Navigation : public rclcpp::Node
         }
         ~Navigation() = default;
     private:
+
+        float getFrontMinDistance(const sensor_msgs::msg::LaserScan::SharedPtr &scan)const
+        {
+            constexpr float HALF_CONE = 0.5236f;
+            int idx_min = static_cast<int>((-HALF_CONE - scan->angle_min) / scan->angle_increment);
+            int idx_max = static_cast<int>(( HALF_CONE - scan->angle_min) / scan->angle_increment);
+
+            idx_min = std::max(0, idx_min);
+            idx_max = std::min(static_cast<int>(scan->ranges.size()) - 1, idx_max);
+
+            float min_dist = scan->range_max;
+            for (int i = idx_min; i <= idx_max; ++i) {
+                float r = scan->ranges[i];
+                if (std::isfinite(r) && r > scan->range_min && r < min_dist) {
+                    min_dist = r;
+                }
+            }
+            return min_dist;
+        }
+
+
         void moveForward()
         {
             linear linearSpeed(0.5f, 0.0f, 0.0f);
@@ -53,6 +74,8 @@ class Navigation : public rclcpp::Node
             RCLCPP_INFO(this->get_logger(), "angular: {x: %f, y: %f, z: %f}\n", angularSpeed.getX(), angularSpeed.getY(), angularSpeed.getZ());
             _velPublisher->publish(message);
         }
+
+
         void avoidObstacle()
         {
             if (!_hasOdometry){
@@ -66,13 +89,16 @@ class Navigation : public rclcpp::Node
             double delta = std::atan2(std::sin(_currentYawAngle - _startYaw), std::cos(_currentYawAngle - _startYaw));
             if (std::abs(delta) < M_PI_2) {
                 cmd.linear.x = 0.0;
-                cmd.linear.y = 0.6;
+                cmd.angular.z = 0.6;
             } else {
                 cmd.linear.x = 0.0;
-                cmd.linear.y = 0.0;
+                cmd.angular.z = 0.0;
+                _isTurning = false;
+                _state = State::SEARCH;
             }
             _velPublisher->publish(cmd);
         }
+
 
         void stop()
         {
@@ -86,6 +112,8 @@ class Navigation : public rclcpp::Node
             cmd.linear.z = 0.0;
             _velPublisher->publish(cmd);
         }
+
+
         void controlLoop()
         {
             switch (_state) {
@@ -105,12 +133,16 @@ class Navigation : public rclcpp::Node
             }
             return;
         }
+
+
         void odomCallback(const nav_msgs::msg::Odometry::SharedPtr message)
         {
             const auto quaternion = message->pose.pose.orientation;
             _currentYawAngle = std::atan2(2.0f * (quaternion.w * quaternion.y) + (quaternion.x * quaternion.z), 1.0f - (2.0f * ((quaternion.y * quaternion.y) + (quaternion.z * quaternion.z))));
             _hasOdometry = true;
         }
+
+
         void scanCallback(const sensor_msgs::msg::LaserScan::SharedPtr message)
         {
             if (message == nullptr)
@@ -119,20 +151,15 @@ class Navigation : public rclcpp::Node
                 return;
             }
             _distance.timestamp = message->header.stamp.sec;
-            for (auto range : message->ranges) {
-				if (!std::isfinite(range) || range <= message->range_min || range >= message->range_max){
-					continue;
-				}
-				if (range <= 1.5f) {
-					RCLCPP_INFO(this->get_logger(), "Un obstacle à été détecté à %.2f mètres\n", range);
+            _distance.minRange = static_cast<float>(getFrontMinDistance(message));
+            if (_distance.minRange <= 1.5f) {
+                    RCLCPP_INFO(this->get_logger(), "Un obstacle à été détecté à %.2f mètres\n", _distance.minRange);
                     RCLCPP_INFO(this->get_logger(), "Passage en mode évitement");
-                    _distance.minRange =  static_cast<float>(range);
                     _state = State::AVOID;
-                    break;
-				}
-                _distance.minRange = static_cast<float>(range);
-			}
+            }
         }
+
+
         rclcpp::Subscription<sensor_msgs::msg::LaserScan>::SharedPtr _laserSubscription;
         rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr _odomSubscription;
         rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr _velPublisher;
