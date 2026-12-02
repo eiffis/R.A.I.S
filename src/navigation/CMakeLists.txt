@@ -21,7 +21,7 @@ add_executable(velocityPublisher src/velocityPublisher.cpp)
 ament_target_dependencies(velocityPublisher rclcpp geometry_msgs)
 
 add_executable(navigation src/navigation.cpp)
-ament_target_dependencies(navigation rclcpp geometry_msgs sensor_msgs nav_msgs)
+ament_target_dependencies(navigation rclcpp geometry_msgs sensor_msgs nav_msgs tf2 tf2_ros)
 
 
 target_include_directories(lidarListener PUBLIC

@@ -1,11 +1,16 @@
 #pragma once
-#include "rclcpp/rclcpp.hpp"
 #include <memory>
 #include <cmath>
+
+#include "rclcpp/rclcpp.hpp"
+#include <tf2_ros/buffer.h>
+#include <tf2_ros/transform_listener.h>
 
 #include "sensor_msgs/msg/laser_scan.hpp"
 #include "geometry_msgs/msg/twist.hpp"
 #include "nav_msgs/msg/odometry.hpp"
+#include "nav_msgs/msg/occupancy_grid.hpp"
+#include <geometry_msgs/msg/transform_stamped.hpp>
 
 #include "common/linearMath.hpp"
 
@@ -31,9 +36,12 @@ class Navigation : public rclcpp::Node
 
             _laserSubscription = this->create_subscription<sensor_msgs::msg::LaserScan>("/scan", rclcpp::SensorDataQoS(), std::bind(&Navigation::scanCallback, this, std::placeholders::_1));
             _odomSubscription = this->create_subscription<nav_msgs::msg::Odometry>("/chassis/odom", rclcpp::SensorDataQoS(), std::bind(&Navigation::odomCallback, this, std::placeholders::_1));
-
+            _occupancySubscription = this->create_subscription<nav_msgs::msg::OccupancyGrid>("/map", rclcpp::SensorDataQoS(), std::bind(&Navigation::exploration, this, std::placeholders::_1));
             _controlTimer = this->create_wall_timer(std::chrono::milliseconds(500), std::bind(&Navigation::controlLoop, this));
             _state = State::SEARCH;
+
+            _tfBuffer = std::make_shared<tf2_ros::Buffer>(this->get_clock());
+            _tfListener = std::make_shared<tf2_ros::TransformListener>(*_tfBuffer);
         }
         ~Navigation() = default;
     private:
@@ -55,6 +63,63 @@ class Navigation : public rclcpp::Node
                 }
             }
             return min_dist;
+        }
+
+        void exploration(const nav_msgs::msg::OccupancyGrid::SharedPtr &map)
+        {
+            const int width = static_cast<int>(map->info.width);
+            const int height = static_cast<int>(map->info.height);
+            const double res = map->info.resolution;
+            const double ox = map->info.origin.position.x;
+            const double oy = map->info.origin.position.y;
+
+            double bestDistance =std::numeric_limits<double>::max();
+            bool found = false;
+
+            for (int gy = 1; gy < height - 1; gy++) {
+                for (int gx = 1; gx < width - 1; gx ++) {
+                    int index = gy * width + gx;
+                    if (map->data[index] != 0){
+                        continue;
+                    }
+                    int neighbour[4] =
+                    {
+                        map->data[index - 1],
+                        map->data[index + 1],
+                        map->data[index - width],
+                        map->data[index + width]
+                    };
+
+                    bool unknowCell =(neighbour[0] == -1 || neighbour[1] == -1 || neighbour[2] == -1 || neighbour[3] == -1);
+                    bool wallCell = (neighbour[0] == 100 || neighbour[1] == 100 || neighbour[2] == 100 || neighbour[3] == 100);
+
+                    if (unknowCell && !wallCell)
+                    {
+                        double robot_x = 0.0;
+                        double robot_y = 0.0;
+                        try {
+                            auto tf = _tfBuffer->lookupTransform("map", "base_link", tf2::TimePointZero);
+                            robot_x = tf.transform.translation.x;
+                            robot_y = tf.transform.translation.y;
+                        } catch (const tf2::TransformException &ex) {
+                            RCLCPP_WARN(this->get_logger(), "TF indisponible: %s", ex.what());
+                            return;
+                        }
+                        double wx = ox + (gx + 0.5) * res;
+                        double wy = oy + (gy + 0.5) * res;
+                        double dist = std::hypot(wx - robot_x, wy - robot_y);
+
+                        if (dist > 0.5 && dist < bestDistance) {
+                            bestDistance = dist;
+                            _frontierX = wx;
+                            _frontierY = wy;
+                            found = true;
+                        }
+
+                    }
+                }
+            }
+            _hasFrontier = true;
         }
 
 
@@ -162,8 +227,14 @@ class Navigation : public rclcpp::Node
 
         rclcpp::Subscription<sensor_msgs::msg::LaserScan>::SharedPtr _laserSubscription;
         rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr _odomSubscription;
+        rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr _occupancySubscription;
+
         rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr _velPublisher;
+
         rclcpp::TimerBase::SharedPtr _controlTimer;
+
+        std::shared_ptr<tf2_ros::Buffer> _tfBuffer;
+        std::shared_ptr<tf2_ros::TransformListener> _tfListener;
 
         minimalDistance _distance;
         State _state;
@@ -171,4 +242,7 @@ class Navigation : public rclcpp::Node
         double _startYaw;
         bool _hasOdometry;
         bool _isTurning;
+        bool _hasFrontier;
+        double _frontierX;
+        double _frontierY;
 };
