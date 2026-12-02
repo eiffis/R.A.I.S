@@ -89,7 +89,7 @@ class Navigation : public rclcpp::Node
             double delta = std::atan2(std::sin(_currentYawAngle - _startYaw), std::cos(_currentYawAngle - _startYaw));
             if (std::abs(delta) < M_PI_2) {
                 cmd.linear.x = 0.0;
-                cmd.angular.z = 0.6;
+                cmd.angular.z = 0.2;
             } else {
                 cmd.linear.x = 0.0;
                 cmd.angular.z = 0.0;
