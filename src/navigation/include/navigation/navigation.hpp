@@ -36,8 +36,10 @@ class Navigation : public rclcpp::Node
 
             _laserSubscription = this->create_subscription<sensor_msgs::msg::LaserScan>("/scan", rclcpp::SensorDataQoS(), std::bind(&Navigation::scanCallback, this, std::placeholders::_1));
             _odomSubscription = this->create_subscription<nav_msgs::msg::Odometry>("/chassis/odom", rclcpp::SensorDataQoS(), std::bind(&Navigation::odomCallback, this, std::placeholders::_1));
-            _occupancySubscription = this->create_subscription<nav_msgs::msg::OccupancyGrid>("/map", rclcpp::SensorDataQoS(), std::bind(&Navigation::exploration, this, std::placeholders::_1));
-            _controlTimer = this->create_wall_timer(std::chrono::milliseconds(500), std::bind(&Navigation::controlLoop, this));
+            _occupancySubscription = this->create_subscription<nav_msgs::msg::OccupancyGrid>("/map", rclcpp::QoS(1).transient_local(), std::bind(&Navigation::exploration, this, std::placeholders::_1));
+
+            _controlTimer = this->create_wall_timer(std::chrono::milliseconds(50), std::bind(&Navigation::controlLoop, this));
+
             _state = State::SEARCH;
 
             _tfBuffer = std::make_shared<tf2_ros::Buffer>(this->get_clock());
@@ -125,19 +127,23 @@ class Navigation : public rclcpp::Node
 
         void moveForward()
         {
-            linear linearSpeed(0.5f, 0.0f, 0.0f);
-            angular angularSpeed(0.0f, 0.0f, 0.0f);
-            auto message = geometry_msgs::msg::Twist();
-            message.linear.set__x(linearSpeed.getX());
-            message.linear.set__y(linearSpeed.getY());
-            message.linear.set__z(linearSpeed.getZ());
-            message.angular.set__x(angularSpeed.getX());
-            message.angular.set__y(angularSpeed.getY());
-            message.angular.set__z(angularSpeed.getZ());
-            RCLCPP_INFO(this->get_logger(), "Publishing on /cmd_vel :\n");
-            RCLCPP_INFO(this->get_logger(), "linear: {x: %f, y: %f, z: %f}\n", linearSpeed.getX(), linearSpeed.getY(), linearSpeed.getZ());
-            RCLCPP_INFO(this->get_logger(), "angular: {x: %f, y: %f, z: %f}\n", angularSpeed.getX(), angularSpeed.getY(), angularSpeed.getZ());
-            _velPublisher->publish(message);
+            if (!_hasFrontier) {
+                linear linearSpeed(0.5f, 0.0f, 0.0f);
+                angular angularSpeed(0.0f, 0.0f, 0.0f);
+                auto message = geometry_msgs::msg::Twist();
+                message.linear.set__x(linearSpeed.getX());
+                message.linear.set__y(linearSpeed.getY());
+                message.linear.set__z(linearSpeed.getZ());
+                message.angular.set__x(angularSpeed.getX());
+                message.angular.set__y(angularSpeed.getY());
+                message.angular.set__z(angularSpeed.getZ());
+                RCLCPP_INFO(this->get_logger(), "Publishing on /cmd_vel :\n");
+                RCLCPP_INFO(this->get_logger(), "linear: {x: %f, y: %f, z: %f}\n", linearSpeed.getX(), linearSpeed.getY(), linearSpeed.getZ());
+                RCLCPP_INFO(this->get_logger(), "angular: {x: %f, y: %f, z: %f}\n", angularSpeed.getX(), angularSpeed.getY(), angularSpeed.getZ());
+                _velPublisher->publish(message);
+            }
+
+
         }
 
 
