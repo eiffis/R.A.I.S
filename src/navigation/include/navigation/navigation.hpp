@@ -117,35 +117,50 @@ class Navigation : public rclcpp::Node
                             _frontierY = wy;
                             found = true;
                         }
-
                     }
                 }
             }
-            _hasFrontier = true;
+            _hasFrontier = found;
         }
 
 
         void moveForward()
         {
+            geometry_msgs::msg::Twist cmd;
+
             if (!_hasFrontier) {
-                linear linearSpeed(0.5f, 0.0f, 0.0f);
-                angular angularSpeed(0.0f, 0.0f, 0.0f);
-                auto message = geometry_msgs::msg::Twist();
-                message.linear.set__x(linearSpeed.getX());
-                message.linear.set__y(linearSpeed.getY());
-                message.linear.set__z(linearSpeed.getZ());
-                message.angular.set__x(angularSpeed.getX());
-                message.angular.set__y(angularSpeed.getY());
-                message.angular.set__z(angularSpeed.getZ());
-                RCLCPP_INFO(this->get_logger(), "Publishing on /cmd_vel :\n");
-                RCLCPP_INFO(this->get_logger(), "linear: {x: %f, y: %f, z: %f}\n", linearSpeed.getX(), linearSpeed.getY(), linearSpeed.getZ());
-                RCLCPP_INFO(this->get_logger(), "angular: {x: %f, y: %f, z: %f}\n", angularSpeed.getX(), angularSpeed.getY(), angularSpeed.getZ());
-                _velPublisher->publish(message);
+                cmd.linear.x = 0.3;
+                cmd.angular.z = 0.0;
+                _velPublisher->publish(cmd);
+                return;
             }
 
+            double robot_x = 0.0;
+            double robot_y = 0.0;
+            double robot_yaw = 0.0;
+            try {
+                auto tf = _tfBuffer->lookupTransform("map", "base_link", tf2::TimePointZero);
+                robot_x = tf.transform.translation.x;
+                robot_y = tf.transform.translation.y;
+                const auto &q = tf.transform.rotation;
+                robot_yaw = std::atan2(
+                    2.0 * (q.w * q.z + q.x * q.y),
+                    1.0 - 2.0 * (q.y * q.y + q.z * q.z));
+            } catch (const tf2::TransformException &) {
+                return;
+            }
+            double target_yaw = std::atan2(_frontierY - robot_y, _frontierX - robot_x);
+            double err_yaw = std::atan2(std::sin(target_yaw - robot_yaw), std::cos(target_yaw - robot_yaw));
 
+            if (std::abs(err_yaw) > 0.3) {
+                cmd.linear.x = 0.0;
+                cmd.angular.z = (err_yaw > 0.0) ? 0.4 : -0.4;
+            } else {
+                cmd.linear.x = 0.35;
+                cmd.angular.z = 0.5 * err_yaw;
+            }
+            _velPublisher->publish(cmd);
         }
-
 
         void avoidObstacle()
         {
@@ -209,7 +224,7 @@ class Navigation : public rclcpp::Node
         void odomCallback(const nav_msgs::msg::Odometry::SharedPtr message)
         {
             const auto quaternion = message->pose.pose.orientation;
-            _currentYawAngle = std::atan2(2.0f * (quaternion.w * quaternion.y) + (quaternion.x * quaternion.z), 1.0f - (2.0f * ((quaternion.y * quaternion.y) + (quaternion.z * quaternion.z))));
+            _currentYawAngle = std::atan2(2.0f * (quaternion.w * quaternion.z + quaternion.x * quaternion.y) + (quaternion.x * quaternion.z), 1.0f - (2.0f * ((quaternion.y * quaternion.y) + (quaternion.z * quaternion.z))));
             _hasOdometry = true;
         }
 
@@ -246,9 +261,9 @@ class Navigation : public rclcpp::Node
         State _state;
         double _currentYawAngle;
         double _startYaw;
-        bool _hasOdometry;
-        bool _isTurning;
-        bool _hasFrontier;
-        double _frontierX;
-        double _frontierY;
+        bool _hasOdometry{false};
+        bool _isTurning{false};
+        bool _hasFrontier{false};
+        double _frontierX{false};
+        double _frontierY{false};
 };
