@@ -17,6 +17,8 @@
   <depend>rclcpp_action</depend>
   <depend>nav2_msgs</depend>
   <depend>vision_msgs</depend>
+  <depend>sensor_msgs</depend>
+
   <exec_depend>nav2_bringup</exec_depend>
   <exec_depend>slam_toolbox</exec_depend>
   <exec_depend>pointcloud_to_laserscan</exec_depend>

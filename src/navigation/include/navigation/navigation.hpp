@@ -12,6 +12,7 @@
 #include "nav2_msgs/action/navigate_to_pose.hpp"
 #include "nav_msgs/msg/occupancy_grid.hpp"
 #include "vision_msgs/msg/detection2_d_array.hpp"
+#include "sensor_msgs/msg/camera_info.hpp"
 
 #include "navigation/frontier.hpp"
 
@@ -29,9 +30,31 @@ class Navigation : public rclcpp::Node
             _visionSubscription = this->create_subscription<vision_msgs::msg::Detection2DArray>(
                 "/detections", rclcpp::QoS(10),
                 [this](const vision_msgs::msg::Detection2DArray::SharedPtr detect) {
-                    _detect = detect;
-                    RCLCPP_INFO_THROTTLE(this->get_logger(), *this->get_clock(), 2000,
-                        "%zu personne(s) détectée(s)", _detect->detections.size());
+                    _closest.reset();
+
+                    double bestArea = 0.0;
+                    for (const auto &detection : detect->detections) {
+                        const double area = detection.bbox.size_x * detection.bbox.size_y;
+                        if (area > bestArea) {
+                            bestArea = area;
+                            _closest = detection.bbox;
+                        }
+                    }
+                    if (!_closest || _fx == 0.0) {
+                        return;
+                    }
+                    const double angle = std::atan2(_cx - _closest->center.position.x, _fx);
+                    RCLCPP_INFO_THROTTLE(this->get_logger(), *this->get_clock(), 1000,
+                        "Cible à %.1f°", angle * 180.0 / M_PI);
+                });
+
+            _cameraSubscription = this->create_subscription<sensor_msgs::msg::CameraInfo>("front_stereo_camera/left/camera_info", rclcpp::SensorDataQoS(), [this](const sensor_msgs::msg::CameraInfo::SharedPtr cam) {
+                    if (!cam) {
+                        return;
+                    }
+                    _fx = cam->k[0];
+                    _cx = cam->k[2];
+
                 });
             _client = rclcpp_action::create_client<NavigateToPose>(this, "navigate_to_pose");
             _tfBuffer = std::make_shared<tf2_ros::Buffer>(this->get_clock());
@@ -125,15 +148,21 @@ class Navigation : public rclcpp::Node
 
         rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr _mapSubscription;
         rclcpp::Subscription<vision_msgs::msg::Detection2DArray>::SharedPtr _visionSubscription;
+        rclcpp::Subscription<sensor_msgs::msg::CameraInfo>::SharedPtr _cameraSubscription;
+
         rclcpp_action::Client<NavigateToPose>::SharedPtr _client;
+
         rclcpp::TimerBase::SharedPtr _timer;
+
         std::shared_ptr<tf2_ros::Buffer> _tfBuffer;
         std::shared_ptr<tf2_ros::TransformListener> _tfListener;
 
         nav_msgs::msg::OccupancyGrid::SharedPtr _map;
-        vision_msgs::msg::Detection2DArray::SharedPtr _detect;
+        std::optional<vision_msgs::msg::BoundingBox2D> _closest;
         std::optional<frontier::Point> _goal;
         std::vector<frontier::Point> _blacklist;
         rclcpp::Time _goalStart;
         int _goalId{0};
+        double _fx{0.0};
+        double _cx{0.0};
 };
