@@ -4,7 +4,13 @@ A ROS 2 robot that explores an unknown warehouse in simulation, and will then fi
 
 ## Demo
 
-Top view of the simulation in Isaac Sim.
+**Mapping and path planning, seen in RViz** (2× speed)
+
+The map fills in as the robot drives, and Nav2 plans a path around the obstacle.
+
+<img src="docs/nav2_rviz.gif" alt="RViz view: the map, the costmaps and the path planned by Nav2" width="520">
+
+The next recordings are top views of the simulation in Isaac Sim.
 
 **Going around a parked forklift** (3× speed)
 
