@@ -1,5 +1,4 @@
 #pragma once
-// Détection de frontières, sans dépendance ROS (donc testable seule).
 #include <cmath>
 #include <cstddef>
 #include <cstdint>

@@ -1,6 +1,4 @@
 #pragma once
-// Exploration : choisit une frontière et demande à Nav2 de s'y rendre.
-// Nav2 s'occupe du chemin, des obstacles et des commandes moteur.
 #include <cmath>
 #include <memory>
 #include <optional>
@@ -13,6 +11,7 @@
 
 #include "nav2_msgs/action/navigate_to_pose.hpp"
 #include "nav_msgs/msg/occupancy_grid.hpp"
+#include "vision_msgs/msg/detection2_d_array.hpp"
 
 #include "navigation/frontier.hpp"
 
@@ -27,7 +26,13 @@ class Navigation : public rclcpp::Node
             _mapSubscription = this->create_subscription<nav_msgs::msg::OccupancyGrid>(
                 "/map", rclcpp::QoS(1).transient_local(),
                 [this](const nav_msgs::msg::OccupancyGrid::SharedPtr map) { _map = map; });
-
+            _visionSubscription = this->create_subscription<vision_msgs::msg::Detection2DArray>(
+                "/detections", rclcpp::QoS(10),
+                [this](const vision_msgs::msg::Detection2DArray::SharedPtr detect) {
+                    _detect = detect;
+                    RCLCPP_INFO_THROTTLE(this->get_logger(), *this->get_clock(), 2000,
+                        "%zu personne(s) détectée(s)", _detect->detections.size());
+                });
             _client = rclcpp_action::create_client<NavigateToPose>(this, "navigate_to_pose");
             _tfBuffer = std::make_shared<tf2_ros::Buffer>(this->get_clock());
             _tfListener = std::make_shared<tf2_ros::TransformListener>(*_tfBuffer);
@@ -35,7 +40,7 @@ class Navigation : public rclcpp::Node
         }
 
     private:
-        static constexpr double GOAL_TIMEOUT = 90.0; // s avant d'abandonner une frontière
+        static constexpr double GOAL_TIMEOUT = 90.0;
 
         void step()
         {
@@ -86,7 +91,7 @@ class Navigation : public rclcpp::Node
 
             _goal = target;
             _goalStart = this->now();
-            const int id = ++_goalId; // ignore les réponses d'un ancien objectif
+            const int id = ++_goalId;
 
             rclcpp_action::Client<NavigateToPose>::SendGoalOptions options;
             options.goal_response_callback = [this, id](const GoalHandle::SharedPtr &handle) {
@@ -119,12 +124,14 @@ class Navigation : public rclcpp::Node
         }
 
         rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr _mapSubscription;
+        rclcpp::Subscription<vision_msgs::msg::Detection2DArray>::SharedPtr _visionSubscription;
         rclcpp_action::Client<NavigateToPose>::SharedPtr _client;
         rclcpp::TimerBase::SharedPtr _timer;
         std::shared_ptr<tf2_ros::Buffer> _tfBuffer;
         std::shared_ptr<tf2_ros::TransformListener> _tfListener;
 
         nav_msgs::msg::OccupancyGrid::SharedPtr _map;
+        vision_msgs::msg::Detection2DArray::SharedPtr _detect;
         std::optional<frontier::Point> _goal;
         std::vector<frontier::Point> _blacklist;
         rclcpp::Time _goalStart;

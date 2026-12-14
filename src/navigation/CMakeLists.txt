@@ -14,9 +14,10 @@ find_package(tf2 REQUIRED)
 find_package(tf2_ros REQUIRED)
 find_package(rclcpp_action REQUIRED)
 find_package(nav2_msgs REQUIRED)
+find_package(vision_msgs REQUIRED)
 
 add_executable(navigation src/navigation.cpp)
-ament_target_dependencies(navigation rclcpp rclcpp_action geometry_msgs nav2_msgs nav_msgs tf2 tf2_ros)
+ament_target_dependencies(navigation rclcpp rclcpp_action geometry_msgs nav2_msgs nav_msgs tf2 tf2_ros vision_msgs)
 
 target_include_directories(navigation PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
