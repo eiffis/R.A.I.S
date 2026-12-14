@@ -1,6 +1,9 @@
 #pragma once
 #include <memory>
+#include <algorithm>
 #include <cmath>
+#include <optional>
+#include <vector>
 
 #include "rclcpp/rclcpp.hpp"
 #include <tf2_ros/buffer.h>
@@ -8,23 +11,17 @@
 
 #include "sensor_msgs/msg/laser_scan.hpp"
 #include "geometry_msgs/msg/twist.hpp"
-#include "nav_msgs/msg/odometry.hpp"
 #include "nav_msgs/msg/occupancy_grid.hpp"
 #include <geometry_msgs/msg/transform_stamped.hpp>
 
-#include "common/linearMath.hpp"
+#include "navigation/frontier.hpp"
 
 enum class State {
     SEARCH,
     FOLLOW,
     AVOID,
+    ESCAPE,
     STOP
-};
-
-struct minimalDistance
-{
-    time_t timestamp;
-    float minRange;
 };
 
 class Navigation : public rclcpp::Node
@@ -35,235 +32,209 @@ class Navigation : public rclcpp::Node
             _velPublisher = this->create_publisher<geometry_msgs::msg::Twist>("/cmd_vel", 10);
 
             _laserSubscription = this->create_subscription<sensor_msgs::msg::LaserScan>("/scan", rclcpp::SensorDataQoS(), std::bind(&Navigation::scanCallback, this, std::placeholders::_1));
-            _odomSubscription = this->create_subscription<nav_msgs::msg::Odometry>("/chassis/odom", rclcpp::SensorDataQoS(), std::bind(&Navigation::odomCallback, this, std::placeholders::_1));
-            _occupancySubscription = this->create_subscription<nav_msgs::msg::OccupancyGrid>("/map", rclcpp::QoS(1).transient_local(), std::bind(&Navigation::exploration, this, std::placeholders::_1));
-
-            _controlTimer = this->create_wall_timer(std::chrono::milliseconds(50), std::bind(&Navigation::controlLoop, this));
-
-            _state = State::SEARCH;
+            _occupancySubscription = this->create_subscription<nav_msgs::msg::OccupancyGrid>("/map", rclcpp::QoS(1).transient_local(), std::bind(&Navigation::mapCallback, this, std::placeholders::_1));
 
             _tfBuffer = std::make_shared<tf2_ros::Buffer>(this->get_clock());
             _tfListener = std::make_shared<tf2_ros::TransformListener>(*_tfBuffer);
+
+            _controlTimer = this->create_wall_timer(std::chrono::milliseconds(50), std::bind(&Navigation::controlLoop, this));
         }
         ~Navigation() = default;
+
     private:
+        static constexpr double AVOID_DISTANCE = 0.8;   // m : début de l'évitement
+        static constexpr double CLEAR_DISTANCE = 1.2;   // m : fin de l'évitement
+        static constexpr double ESCAPE_TIME = 2.0;      // s tout droit après le virage
+        static constexpr double GOAL_TIMEOUT = 45.0;    // s avant d'abandonner une frontière
+        static constexpr double GOAL_REACHED = 0.5;     // m
+        static constexpr double SCAN_TIMEOUT = 0.5;     // s sans LiDAR = arrêt
 
-        float getFrontMinDistance(const sensor_msgs::msg::LaserScan::SharedPtr &scan)const
+        struct Pose { double x; double y; double yaw; };
+
+        std::optional<Pose> robotPose()
         {
-            constexpr float HALF_CONE = 0.5236f;
-            int idx_min = static_cast<int>((-HALF_CONE - scan->angle_min) / scan->angle_increment);
-            int idx_max = static_cast<int>(( HALF_CONE - scan->angle_min) / scan->angle_increment);
-
-            idx_min = std::max(0, idx_min);
-            idx_max = std::min(static_cast<int>(scan->ranges.size()) - 1, idx_max);
-
-            float min_dist = scan->range_max;
-            for (int i = idx_min; i <= idx_max; ++i) {
-                float r = scan->ranges[i];
-                if (std::isfinite(r) && r > scan->range_min && r < min_dist) {
-                    min_dist = r;
-                }
-            }
-            return min_dist;
-        }
-
-        void exploration(const nav_msgs::msg::OccupancyGrid::SharedPtr &map)
-        {
-            const int width = static_cast<int>(map->info.width);
-            const int height = static_cast<int>(map->info.height);
-            const double res = map->info.resolution;
-            const double ox = map->info.origin.position.x;
-            const double oy = map->info.origin.position.y;
-
-            double bestDistance =std::numeric_limits<double>::max();
-            bool found = false;
-
-            for (int gy = 1; gy < height - 1; gy++) {
-                for (int gx = 1; gx < width - 1; gx ++) {
-                    int index = gy * width + gx;
-                    if (map->data[index] != 0){
-                        continue;
-                    }
-                    int neighbour[4] =
-                    {
-                        map->data[index - 1],
-                        map->data[index + 1],
-                        map->data[index - width],
-                        map->data[index + width]
-                    };
-
-                    bool unknowCell =(neighbour[0] == -1 || neighbour[1] == -1 || neighbour[2] == -1 || neighbour[3] == -1);
-                    bool wallCell = (neighbour[0] == 100 || neighbour[1] == 100 || neighbour[2] == 100 || neighbour[3] == 100);
-
-                    if (unknowCell && !wallCell)
-                    {
-                        double robot_x = 0.0;
-                        double robot_y = 0.0;
-                        try {
-                            auto tf = _tfBuffer->lookupTransform("map", "base_link", tf2::TimePointZero);
-                            robot_x = tf.transform.translation.x;
-                            robot_y = tf.transform.translation.y;
-                        } catch (const tf2::TransformException &ex) {
-                            RCLCPP_WARN(this->get_logger(), "TF indisponible: %s", ex.what());
-                            return;
-                        }
-                        double wx = ox + (gx + 0.5) * res;
-                        double wy = oy + (gy + 0.5) * res;
-                        double dist = std::hypot(wx - robot_x, wy - robot_y);
-
-                        if (dist > 0.5 && dist < bestDistance) {
-                            bestDistance = dist;
-                            _frontierX = wx;
-                            _frontierY = wy;
-                            found = true;
-                        }
-                    }
-                }
-            }
-            _hasFrontier = found;
-        }
-
-
-        void moveForward()
-        {
-            geometry_msgs::msg::Twist cmd;
-
-            if (!_hasFrontier) {
-                cmd.linear.x = 0.3;
-                cmd.angular.z = 0.0;
-                _velPublisher->publish(cmd);
-                return;
-            }
-
-            double robot_x = 0.0;
-            double robot_y = 0.0;
-            double robot_yaw = 0.0;
             try {
-                auto tf = _tfBuffer->lookupTransform("map", "base_link", tf2::TimePointZero);
-                robot_x = tf.transform.translation.x;
-                robot_y = tf.transform.translation.y;
+                const auto tf = _tfBuffer->lookupTransform("map", "base_link", tf2::TimePointZero);
                 const auto &q = tf.transform.rotation;
-                robot_yaw = std::atan2(
-                    2.0 * (q.w * q.z + q.x * q.y),
-                    1.0 - 2.0 * (q.y * q.y + q.z * q.z));
-            } catch (const tf2::TransformException &) {
+                const double yaw = std::atan2(2.0 * (q.w * q.z + q.x * q.y),
+                                              1.0 - 2.0 * (q.y * q.y + q.z * q.z));
+                return Pose{tf.transform.translation.x, tf.transform.translation.y, yaw};
+            } catch (const tf2::TransformException &ex) {
+                RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 2000, "TF indisponible: %s", ex.what());
+                return std::nullopt;
+            }
+        }
+
+        void publish(double linear, double angular)
+        {
+            geometry_msgs::msg::Twist cmd;
+            cmd.linear.x = linear;
+            cmd.angular.z = angular;
+            _velPublisher->publish(cmd);
+        }
+
+        void mapCallback(const nav_msgs::msg::OccupancyGrid::SharedPtr map)
+        {
+            _map = map;
+            if (!_goal) {
+                chooseGoal();
+            }
+        }
+
+        void chooseGoal()
+        {
+            if (!_map) {
                 return;
             }
-            double target_yaw = std::atan2(_frontierY - robot_y, _frontierX - robot_x);
-            double err_yaw = std::atan2(std::sin(target_yaw - robot_yaw), std::cos(target_yaw - robot_yaw));
-
-            if (std::abs(err_yaw) > 0.3) {
-                cmd.linear.x = 0.0;
-                cmd.angular.z = (err_yaw > 0.0) ? 0.4 : -0.4;
-            } else {
-                cmd.linear.x = 0.35;
-                cmd.angular.z = 0.5 * err_yaw;
-            }
-            _velPublisher->publish(cmd);
-        }
-
-        void avoidObstacle()
-        {
-            if (!_hasOdometry){
+            const auto pose = robotPose();
+            if (!pose) {
                 return;
             }
-            if (!_isTurning) {
-                _startYaw = _currentYawAngle;
-                _isTurning = true;
+            const frontier::Grid grid{
+                static_cast<int>(_map->info.width), static_cast<int>(_map->info.height),
+                _map->info.resolution,
+                {_map->info.origin.position.x, _map->info.origin.position.y},
+                _map->data};
+            _goal = frontier::findFrontier(grid, {pose->x, pose->y}, _blacklist);
+            if (_goal) {
+                _goalStart = this->now();
+                RCLCPP_INFO(this->get_logger(), "Nouvelle frontière : (%.2f, %.2f)", _goal->x, _goal->y);
             }
-            geometry_msgs::msg::Twist cmd;
-            double delta = std::atan2(std::sin(_currentYawAngle - _startYaw), std::cos(_currentYawAngle - _startYaw));
-            if (std::abs(delta) < M_PI_2) {
-                cmd.linear.x = 0.0;
-                cmd.angular.z = 0.2;
-            } else {
-                cmd.linear.x = 0.0;
-                cmd.angular.z = 0.0;
-                _isTurning = false;
-                _state = State::SEARCH;
-            }
-            _velPublisher->publish(cmd);
         }
 
-
-        void stop()
+        // Une frontière atteinte, bloquée ou trop longue à rejoindre n'est plus proposée.
+        void dropGoal(const char *reason)
         {
-            RCLCPP_INFO(this->get_logger(), "Danger détecté, arrêt des moteurs");
-            geometry_msgs::msg::Twist cmd;
-            cmd.angular.x = 0.0;
-            cmd.angular.y = 0.0;
-            cmd.angular.z = 0.0;
-            cmd.linear.x = 0.0;
-            cmd.linear.y = 0.0;
-            cmd.linear.z = 0.0;
-            _velPublisher->publish(cmd);
+            if (!_goal) {
+                return;
+            }
+            RCLCPP_INFO(this->get_logger(), "Frontière abandonnée (%s)", reason);
+            _blacklist.push_back(*_goal);
+            _goal.reset();
         }
 
+        void explore()
+        {
+            if (!_goal) {
+                chooseGoal();
+            }
+            if (!_goal) {
+                publish(0.0, 0.0);
+                RCLCPP_INFO_THROTTLE(this->get_logger(), *this->get_clock(), 5000, "Aucune frontière à explorer");
+                return;
+            }
+            const auto pose = robotPose();
+            if (!pose) {
+                publish(0.0, 0.0);
+                return;
+            }
+            if (std::hypot(_goal->x - pose->x, _goal->y - pose->y) < GOAL_REACHED) {
+                dropGoal("atteinte");
+                return;
+            }
+            if ((this->now() - _goalStart).seconds() > GOAL_TIMEOUT) {
+                dropGoal("trop longue");
+                return;
+            }
+            const double target = std::atan2(_goal->y - pose->y, _goal->x - pose->x);
+            const double error = std::atan2(std::sin(target - pose->yaw), std::cos(target - pose->yaw));
+            if (std::abs(error) > 0.3) {
+                publish(0.0, error > 0.0 ? 0.4 : -0.4);
+            } else {
+                publish(0.35, 0.5 * error);
+            }
+        }
 
         void controlLoop()
         {
-            switch (_state) {
-                case State::SEARCH:
-                    moveForward();
-                    break;
-                case State::AVOID:
-                    avoidObstacle();
-                    break;
-                case State::FOLLOW:
-                    break;
-                    // Faire suivre en fonction du déplacement de la cible
-                case State::STOP:
-                    stop();
-                    break;
-                    // Tout arreter
-            }
-            return;
-        }
-
-
-        void odomCallback(const nav_msgs::msg::Odometry::SharedPtr message)
-        {
-            const auto quaternion = message->pose.pose.orientation;
-            _currentYawAngle = std::atan2(2.0f * (quaternion.w * quaternion.z + quaternion.x * quaternion.y) + (quaternion.x * quaternion.z), 1.0f - (2.0f * ((quaternion.y * quaternion.y) + (quaternion.z * quaternion.z))));
-            _hasOdometry = true;
-        }
-
-
-        void scanCallback(const sensor_msgs::msg::LaserScan::SharedPtr message)
-        {
-            if (message == nullptr)
-            {
-                _state = State::STOP;
+            if (!_hasScan || (this->now() - _lastScan).seconds() > SCAN_TIMEOUT) {
+                publish(0.0, 0.0);
                 return;
             }
-            _distance.timestamp = message->header.stamp.sec;
-            _distance.minRange = static_cast<float>(getFrontMinDistance(message));
-            if (_distance.minRange <= 1.5f) {
-                    RCLCPP_INFO(this->get_logger(), "Un obstacle à été détecté à %.2f mètres\n", _distance.minRange);
-                    RCLCPP_INFO(this->get_logger(), "Passage en mode évitement");
-                    _state = State::AVOID;
+            switch (_state) {
+                case State::SEARCH:
+                    explore();
+                    break;
+                case State::AVOID:
+                    if (_front > CLEAR_DISTANCE) {
+                        _state = State::ESCAPE;
+                        _escapeStart = this->now();
+                        publish(0.0, 0.0);
+                    } else {
+                        publish(0.0, 0.4 * _turnDirection);
+                    }
+                    break;
+                case State::ESCAPE:
+                    if ((this->now() - _escapeStart).seconds() > ESCAPE_TIME) {
+                        _state = State::SEARCH;
+                    } else {
+                        publish(0.25, 0.0);
+                    }
+                    break;
+                case State::FOLLOW:
+                    // À venir : suivre la cible détectée par le nœud de perception
+                    publish(0.0, 0.0);
+                    break;
+                case State::STOP:
+                    publish(0.0, 0.0);
+                    break;
             }
         }
 
+        // Distances minimales devant, à gauche et à droite.
+        // L'angle est ramené dans [-pi, pi] : fonctionne aussi avec un scan de 0 à 2*pi.
+        void scanCallback(const sensor_msgs::msg::LaserScan::SharedPtr scan)
+        {
+            constexpr double FRONT = M_PI / 6.0;
+            constexpr double SIDE = M_PI / 2.0;
+            double front = scan->range_max;
+            double left = scan->range_max;
+            double right = scan->range_max;
+
+            for (std::size_t i = 0; i < scan->ranges.size(); ++i) {
+                const double r = scan->ranges[i];
+                if (!std::isfinite(r) || r <= scan->range_min) {
+                    continue;
+                }
+                const double raw = scan->angle_min + i * scan->angle_increment;
+                const double a = std::atan2(std::sin(raw), std::cos(raw));
+                if (std::abs(a) <= FRONT) {
+                    front = std::min(front, r);
+                } else if (std::abs(a) <= SIDE) {
+                    double &side = a > 0.0 ? left : right;
+                    side = std::min(side, r);
+                }
+            }
+
+            _front = front;
+            _hasScan = true;
+            _lastScan = this->now();
+
+            if ((_state == State::SEARCH || _state == State::ESCAPE) && front < AVOID_DISTANCE) {
+                RCLCPP_INFO(this->get_logger(), "Obstacle à %.2f m, évitement", front);
+                _turnDirection = left >= right ? 1.0 : -1.0;
+                _state = State::AVOID;
+                dropGoal("obstacle sur le trajet");
+            }
+        }
 
         rclcpp::Subscription<sensor_msgs::msg::LaserScan>::SharedPtr _laserSubscription;
-        rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr _odomSubscription;
         rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr _occupancySubscription;
-
         rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr _velPublisher;
-
         rclcpp::TimerBase::SharedPtr _controlTimer;
 
         std::shared_ptr<tf2_ros::Buffer> _tfBuffer;
         std::shared_ptr<tf2_ros::TransformListener> _tfListener;
 
-        minimalDistance _distance;
-        State _state;
-        double _currentYawAngle;
-        double _startYaw;
-        bool _hasOdometry{false};
-        bool _isTurning{false};
-        bool _hasFrontier{false};
-        double _frontierX{false};
-        double _frontierY{false};
+        nav_msgs::msg::OccupancyGrid::SharedPtr _map;
+        std::optional<frontier::Point> _goal;
+        std::vector<frontier::Point> _blacklist;
+        rclcpp::Time _goalStart;
+        rclcpp::Time _escapeStart;
+        rclcpp::Time _lastScan;
+
+        State _state{State::SEARCH};
+        double _front{0.0};
+        double _turnDirection{1.0};
+        bool _hasScan{false};
 };
