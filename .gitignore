@@ -1,0 +1,9 @@
+build/
+install/
+log/
+.cache/
+.vscode/
+compile_commands.json
+frames_*
+__pycache__/
+*.orig
