@@ -8,7 +8,6 @@ endif()
 # find dependencies
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
-find_package(sensor_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(tf2 REQUIRED)
@@ -16,36 +15,15 @@ find_package(tf2_ros REQUIRED)
 find_package(rclcpp_action REQUIRED)
 find_package(nav2_msgs REQUIRED)
 
-add_executable(lidarListener src/lidarListener.cpp)
-ament_target_dependencies(lidarListener rclcpp sensor_msgs)
-
-add_executable(velocityPublisher src/velocityPublisher.cpp)
-ament_target_dependencies(velocityPublisher rclcpp geometry_msgs)
-
 add_executable(navigation src/navigation.cpp)
-ament_target_dependencies(navigation rclcpp rclcpp_action nav2_msgs nav_msgs tf2 tf2_ros)
-
-
-target_include_directories(lidarListener PUBLIC
-  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-  $<INSTALL_INTERFACE:include>
-)
-
-target_include_directories(velocityPublisher PUBLIC
-  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-  $<INSTALL_INTERFACE:include>
-)
-
+ament_target_dependencies(navigation rclcpp rclcpp_action geometry_msgs nav2_msgs nav_msgs tf2 tf2_ros)
 
 target_include_directories(navigation PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>
 )
 
-install(TARGETS
-  lidarListener
-  velocityPublisher
-  navigation
+install(TARGETS navigation
   DESTINATION lib/${PROJECT_NAME}
 )
 
