@@ -13,6 +13,8 @@ find_package(geometry_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(tf2 REQUIRED)
 find_package(tf2_ros REQUIRED)
+find_package(rclcpp_action REQUIRED)
+find_package(nav2_msgs REQUIRED)
 
 add_executable(lidarListener src/lidarListener.cpp)
 ament_target_dependencies(lidarListener rclcpp sensor_msgs)
@@ -21,7 +23,7 @@ add_executable(velocityPublisher src/velocityPublisher.cpp)
 ament_target_dependencies(velocityPublisher rclcpp geometry_msgs)
 
 add_executable(navigation src/navigation.cpp)
-ament_target_dependencies(navigation rclcpp geometry_msgs sensor_msgs nav_msgs tf2 tf2_ros)
+ament_target_dependencies(navigation rclcpp rclcpp_action nav2_msgs nav_msgs tf2 tf2_ros)
 
 
 target_include_directories(lidarListener PUBLIC
@@ -45,6 +47,10 @@ install(TARGETS
   velocityPublisher
   navigation
   DESTINATION lib/${PROJECT_NAME}
+)
+
+install(DIRECTORY launch config
+  DESTINATION share/${PROJECT_NAME}
 )
 
 if(BUILD_TESTING)
