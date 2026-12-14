@@ -2,7 +2,17 @@
 
 A ROS 2 robot that explores an unknown warehouse in simulation, and will then find a target with its camera and follow it.
 
-<!-- Add the RViz recording here: ![Exploration demo](docs/exploration.gif) -->
+## Demo
+
+Top view of the simulation in Isaac Sim.
+
+**Going around a parked forklift** (3× speed)
+
+<img src="docs/obstacle_avoidance.gif" alt="The robot drives around a parked forklift" width="520">
+
+**Driving across the warehouse** (2× speed)
+
+<img src="docs/exploration.gif" alt="The robot drives across the warehouse floor" width="520">
 
 ## Status
 
