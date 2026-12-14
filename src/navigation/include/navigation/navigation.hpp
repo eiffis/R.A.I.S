@@ -21,6 +21,7 @@ enum class State {
     FOLLOW,
     AVOID,
     ESCAPE,
+    RECOVER,
     STOP
 };
 
@@ -48,6 +49,9 @@ class Navigation : public rclcpp::Node
         static constexpr double GOAL_TIMEOUT = 45.0;    // s avant d'abandonner une frontière
         static constexpr double GOAL_REACHED = 0.5;     // m
         static constexpr double SCAN_TIMEOUT = 0.5;     // s sans LiDAR = arrêt
+        static constexpr double AVOID_TIMEOUT = 10.0;   // s à tourner avant de se dégager
+        static constexpr double RECOVER_TIME = 1.5;     // s de marche arrière
+        static constexpr double REAR_CLEARANCE = 0.8;   // m libres exigés pour reculer
 
         struct Pose { double x; double y; double yaw; };
 
@@ -156,7 +160,12 @@ class Navigation : public rclcpp::Node
                     explore();
                     break;
                 case State::AVOID:
-                    if (_front > CLEAR_DISTANCE) {
+                    if ((this->now() - _avoidStart).seconds() > AVOID_TIMEOUT) {
+                        RCLCPP_WARN(this->get_logger(), "Robot coincé (devant %.2f m, derrière %.2f m), dégagement", _front, _rear);
+                        _state = State::RECOVER;
+                        _recoverStart = this->now();
+                        publish(0.0, 0.0);
+                    } else if (_front > CLEAR_DISTANCE) {
                         _state = State::ESCAPE;
                         _escapeStart = this->now();
                         publish(0.0, 0.0);
@@ -169,6 +178,15 @@ class Navigation : public rclcpp::Node
                         _state = State::SEARCH;
                     } else {
                         publish(0.25, 0.0);
+                    }
+                    break;
+                case State::RECOVER:
+                    if ((this->now() - _recoverStart).seconds() > RECOVER_TIME) {
+                        _turnDirection = -_turnDirection; // on essaie l'autre côté
+                        _state = State::AVOID;
+                        _avoidStart = this->now();
+                    } else {
+                        publish(_rear > REAR_CLEARANCE ? -0.15 : 0.0, 0.0);
                     }
                     break;
                 case State::FOLLOW:
@@ -190,6 +208,7 @@ class Navigation : public rclcpp::Node
             double front = scan->range_max;
             double left = scan->range_max;
             double right = scan->range_max;
+            double rear = scan->range_max;
 
             for (std::size_t i = 0; i < scan->ranges.size(); ++i) {
                 const double r = scan->ranges[i];
@@ -203,10 +222,13 @@ class Navigation : public rclcpp::Node
                 } else if (std::abs(a) <= SIDE) {
                     double &side = a > 0.0 ? left : right;
                     side = std::min(side, r);
+                } else if (std::abs(a) >= M_PI - FRONT) {
+                    rear = std::min(rear, r);
                 }
             }
 
             _front = front;
+            _rear = rear;
             _hasScan = true;
             _lastScan = this->now();
 
@@ -214,6 +236,7 @@ class Navigation : public rclcpp::Node
                 RCLCPP_INFO(this->get_logger(), "Obstacle à %.2f m, évitement", front);
                 _turnDirection = left >= right ? 1.0 : -1.0;
                 _state = State::AVOID;
+                _avoidStart = this->now();
                 dropGoal("obstacle sur le trajet");
             }
         }
@@ -231,10 +254,13 @@ class Navigation : public rclcpp::Node
         std::vector<frontier::Point> _blacklist;
         rclcpp::Time _goalStart;
         rclcpp::Time _escapeStart;
+        rclcpp::Time _avoidStart;
+        rclcpp::Time _recoverStart;
         rclcpp::Time _lastScan;
 
         State _state{State::SEARCH};
         double _front{0.0};
+        double _rear{0.0};
         double _turnDirection{1.0};
         bool _hasScan{false};
 };
