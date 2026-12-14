@@ -13,6 +13,7 @@
 #include "nav_msgs/msg/occupancy_grid.hpp"
 #include "vision_msgs/msg/detection2_d_array.hpp"
 #include "sensor_msgs/msg/camera_info.hpp"
+#include "sensor_msgs/msg/laser_scan.hpp"
 
 #include "navigation/frontier.hpp"
 
@@ -43,9 +44,20 @@ class Navigation : public rclcpp::Node
                     if (!_closest || _fx == 0.0) {
                         return;
                     }
-                    const double angle = std::atan2(_cx - _closest->center.position.x, _fx);
-                    RCLCPP_INFO_THROTTLE(this->get_logger(), *this->get_clock(), 1000,
-                        "Cible à %.1f°", angle * 180.0 / M_PI);
+                    const double u = _closest->center.position.x;
+                    const double quarter = _closest->size_x / 4.0;
+                    const double angle = std::atan2(_cx - u, _fx);
+                    const auto distance = targetDistance(std::atan2(_cx - (u + quarter), _fx),
+                                                         std::atan2(_cx - (u - quarter), _fx));
+                    if (distance) {
+                        const auto position = toMap(angle, *distance);
+                        if (position) {
+                            _target = position;
+                            _targetSeen = this->now();
+                            RCLCPP_INFO_THROTTLE(this->get_logger(), *this->get_clock(), 1000,
+                                "Cible en (%.2f, %.2f), à %.2f m", position->x, position->y, *distance);
+                        }
+                    }
                 });
 
             _cameraSubscription = this->create_subscription<sensor_msgs::msg::CameraInfo>("front_stereo_camera/left/camera_info", rclcpp::SensorDataQoS(), [this](const sensor_msgs::msg::CameraInfo::SharedPtr cam) {
@@ -56,6 +68,10 @@ class Navigation : public rclcpp::Node
                     _cx = cam->k[2];
 
                 });
+            _scanSubscription = this->create_subscription<sensor_msgs::msg::LaserScan>(
+                "/scan", rclcpp::SensorDataQoS(),
+                [this](const sensor_msgs::msg::LaserScan::SharedPtr scan) { _scan = scan; });
+
             _client = rclcpp_action::create_client<NavigateToPose>(this, "navigate_to_pose");
             _tfBuffer = std::make_shared<tf2_ros::Buffer>(this->get_clock());
             _tfListener = std::make_shared<tf2_ros::TransformListener>(*_tfBuffer);
@@ -146,9 +162,66 @@ class Navigation : public rclcpp::Node
             ++_goalId;
         }
 
+
+        std::optional<double> targetDistance(double angleRight, double angleLeft)
+        {
+            if (!_scan) {
+                return std::nullopt;
+                }
+                geometry_msgs::msg::TransformStamped lidar, camera;
+                try {
+                    lidar = _tfBuffer->lookupTransform("base_link", _scan->header.frame_id, tf2::TimePointZero);
+                    camera = _tfBuffer->lookupTransform("base_link", "front_stereo_camera_left", tf2::TimePointZero);
+                } catch (const tf2::TransformException &) {
+                    return std::nullopt;
+                }
+                const auto &q = lidar.transform.rotation;
+                const double yaw = std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z));
+
+                std::optional<double> best;
+                for (size_t i = 0; i < _scan->ranges.size(); ++i) {
+                    const double range = _scan->ranges[i];
+                    if (!std::isfinite(range) || range < _scan->range_min || range > _scan->range_max) {
+                        continue;
+                    }
+                    const double a = yaw + _scan->angle_min + i * _scan->angle_increment;
+                    const double dx = lidar.transform.translation.x + range * std::cos(a) - camera.transform.translation.x;
+                    const double dy = lidar.transform.translation.y + range * std::sin(a) - camera.transform.translation.y;
+                    const double angle = std::atan2(dy, dx);
+                    if (angle < angleRight || angle > angleLeft) {
+                        continue;
+                    }
+                    const double distance = std::hypot(dx, dy);
+                    if (!best || distance < *best) {
+                        best = distance;
+                    }
+                }
+            return best;
+        }
+
+        std::optional<frontier::Point> toMap(double angle, double distance)
+        {
+            geometry_msgs::msg::TransformStamped robot, camera;
+            try {
+                robot = _tfBuffer->lookupTransform("map", "base_link", tf2::TimePointZero);
+                camera = _tfBuffer->lookupTransform("base_link", "front_stereo_camera_left", tf2::TimePointZero);
+            } catch (const tf2::TransformException &) {
+                return std::nullopt;
+            }
+            const double x = camera.transform.translation.x + distance * std::cos(angle);
+            const double y = camera.transform.translation.y + distance * std::sin(angle);
+            const auto &q = robot.transform.rotation;
+            const double yaw = std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z));
+            return frontier::Point{
+                robot.transform.translation.x + std::cos(yaw) * x - std::sin(yaw) * y,
+                robot.transform.translation.y + std::sin(yaw) * x + std::cos(yaw) * y};
+        }
+
+
         rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr _mapSubscription;
         rclcpp::Subscription<vision_msgs::msg::Detection2DArray>::SharedPtr _visionSubscription;
         rclcpp::Subscription<sensor_msgs::msg::CameraInfo>::SharedPtr _cameraSubscription;
+        rclcpp::Subscription<sensor_msgs::msg::LaserScan>::SharedPtr _scanSubscription;
 
         rclcpp_action::Client<NavigateToPose>::SharedPtr _client;
 
@@ -159,9 +232,12 @@ class Navigation : public rclcpp::Node
 
         nav_msgs::msg::OccupancyGrid::SharedPtr _map;
         std::optional<vision_msgs::msg::BoundingBox2D> _closest;
+       sensor_msgs::msg::LaserScan::SharedPtr _scan;
         std::optional<frontier::Point> _goal;
+        std::optional<frontier::Point> _target;
         std::vector<frontier::Point> _blacklist;
         rclcpp::Time _goalStart;
+        rclcpp::Time _targetSeen;
         int _goalId{0};
         double _fx{0.0};
         double _cx{0.0};
