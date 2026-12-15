@@ -4,6 +4,12 @@ A ROS 2 robot that explores an unknown warehouse in simulation, and will then fi
 
 ## Demo
 
+**Finding a person and following them** (3× speed)
+
+The robot explores, spots a person with its camera, and drives towards them. The green box is the YOLO detection.
+
+<img src="docs/follow.gif" alt="Camera view: the robot approaches a detected person" width="520">
+
 **Mapping and path planning, seen in RViz** (2× speed)
 
 The map fills in as the robot drives, and Nav2 plans a path around the obstacle.
@@ -31,7 +37,7 @@ The next recordings are top views of the simulation in Isaac Sim.
 | SLAM mapping (SLAM Toolbox) | Working |
 | Frontier exploration with Nav2 | Working, still being tuned |
 | Person detection (YOLO11n) | Working, on CPU |
-| Target following | Not started |
+| Target following | Working: keeps about 1.5 m from the person, resumes exploring if they are lost |
 
 ## How it works
 
@@ -47,7 +53,8 @@ flowchart LR
     EXP -->|NavigateToPose goal| NAV2
     NAV2 -->|/cmd_vel| SIM
     SIM -->|left camera image| PER[perception_node]
-    PER -->|/detections| OUT[not used yet]
+    PER -->|/detections| EXP
+    P2L -->|/scan| EXP
 ```
 
 `navigation_node` is the part written for this project. Once per second, when it has no active goal, it:
@@ -55,6 +62,15 @@ flowchart LR
 1. finds the frontier cells of the map: free cells next to unknown space and not next to a wall;
 2. groups neighbouring cells and ignores groups smaller than 8 cells, which are mostly noise;
 3. sends the nearest remaining group to Nav2 as a goal.
+
+When `perception_node` reports a person, `navigation_node` switches to following:
+
+1. it keeps the largest box, usually the closest person, and turns its centre into a bearing with the camera intrinsics;
+2. it reads the distance in `/scan`, in the middle half of the box;
+3. it converts the position into the `map` frame with TF;
+4. it sends Nav2 a goal 1.5 m in front of the person, and only sends a new one when the person has moved.
+
+If no person has been seen for 3 s, it goes back to exploring.
 
 A frontier that was reached, that Nav2 could not reach, or that took more than 90 s is not proposed again. Path planning and obstacle avoidance are left to Nav2.
 
@@ -110,14 +126,11 @@ source install/setup.bash
 ros2 launch navigation explore.launch.py
 ```
 
-This single launch file starts the laser scan conversion, SLAM Toolbox, Nav2, RViz and the exploration node. It loads the default Nav2 parameters and adapts them to the Nova Carter (footprint, topics, controller rate).
+This single launch file starts the laser scan conversion, SLAM Toolbox, Nav2, RViz, the perception node and the exploration node. It loads the default Nav2 parameters and adapts them to the Nova Carter (footprint, topics, controller rate).
 
-The perception node is started separately, in another terminal:
+The perception node is started by the same launch file.
 
-```bash
-source install/setup.bash
-ros2 run perception perception_node --ros-args -p use_sim_time:=true
-```
+If you press **Stop** in Isaac Sim, restart the launch file: the simulation clock goes back to zero and the ROS nodes reject the older transforms. Use **Pause** instead.
 
 ## Known limitations
 
@@ -126,8 +139,11 @@ ros2 run perception perception_node --ros-args -p use_sim_time:=true
 - Frontiers are chosen by straight-line distance, not by path length.
 - The list of rejected frontiers is never cleared.
 - Distant or partly hidden people are often missed: the image is scaled down to 640 pixels.
+- With several people in view, the target is the one with the largest box, so it can change.
+- The bearing uses a simple pinhole model, although the camera image is wide-angle.
 
 ## Next steps
 
-1. Follow behaviour: turn towards the detected person and keep a fixed distance.
-2. Run the detector on the GPU.
+1. Run the detector on the GPU.
+2. Follow a person who walks: the people in the scene are still in a T-pose.
+3. Keep following the same person when several are visible.
