@@ -81,8 +81,61 @@ class Navigation : public rclcpp::Node
     private:
         static constexpr double GOAL_TIMEOUT = 90.0;
 
+        void follow()
+        {
+            if (!_client->action_server_is_ready()) {
+                return;
+            }
+            if (_goal) {
+                _goal.reset();
+                ++_goalId;
+            }
+            geometry_msgs::msg::TransformStamped tf;
+            try {
+                tf = _tfBuffer->lookupTransform("map", "base_link", tf2::TimePointZero);
+            } catch (const tf2::TransformException &) {
+                return;
+            }
+            const double x = tf.transform.translation.x;
+            const double y = tf.transform.translation.y;
+            const auto &q = tf.transform.rotation;
+            const double heading = std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z));
+
+            const double yaw = std::atan2(_target->y - y, _target->x - x);
+            const double advance = std::hypot(_target->x - x, _target->y - y) - STANDOFF;
+            frontier::Point wanted{x, y};
+            if (advance > 0.2) {
+                wanted = {x + advance * std::cos(yaw), y + advance * std::sin(yaw)};
+            } else if (std::abs(std::remainder(yaw - heading, 2.0 * M_PI)) < 0.3) {
+                _client->async_cancel_all_goals();
+                _followGoal.reset();
+                return;
+            }
+            if (_followGoal && std::hypot(wanted.x - _followGoal->x, wanted.y - _followGoal->y) < 0.3 &&
+                std::abs(std::remainder(yaw - _followYaw, 2.0 * M_PI)) < 0.3) {
+                return;
+            }
+            NavigateToPose::Goal goal;
+            goal.pose.header.frame_id = "map";
+            goal.pose.header.stamp = this->now();
+            goal.pose.pose.position.x = wanted.x;
+            goal.pose.pose.position.y = wanted.y;
+            goal.pose.pose.orientation.z = std::sin(yaw / 2.0);
+            goal.pose.pose.orientation.w = std::cos(yaw / 2.0);
+            _followGoal = wanted;
+            _followYaw = yaw;
+            RCLCPP_INFO(this->get_logger(), "Suivi : (%.2f, %.2f)", wanted.x, wanted.y);
+            _client->async_send_goal(goal);
+        }
+
+
         void step()
         {
+            if (_target && (this->now() - _targetSeen).seconds() < LOST_AFTER) {
+                follow();
+                return;
+            }
+            _followGoal.reset();
             if (_goal) {
                 if ((this->now() - _goalStart).seconds() > GOAL_TIMEOUT) {
                     _client->async_cancel_all_goals();
@@ -241,4 +294,8 @@ class Navigation : public rclcpp::Node
         int _goalId{0};
         double _fx{0.0};
         double _cx{0.0};
+        static constexpr double STANDOFF = 1.5;
+        static constexpr double LOST_AFTER = 3.0;
+        std::optional<frontier::Point> _followGoal;
+        double _followYaw{0.0};
 };
