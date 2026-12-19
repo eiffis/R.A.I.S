@@ -1,0 +1,9 @@
+build/
+install/
+log/
+.cache/
+.git/
+.vscode/
+docs/
+frames_*
+
