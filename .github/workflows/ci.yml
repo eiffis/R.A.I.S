@@ -27,6 +27,6 @@ jobs:
           docker run --rm rais:ci bash -c '
             . /opt/ros/jazzy/setup.bash
             cd /ws
-            colcon test --packages-select navigation --ctest-args -R test_frontier --event-handlers console_direct+
+            colcon test --packages-select navigation perception --ctest-args -R "test_frontier|test_nms" --event-handlers console_direct+
             colcon test-result --verbose
           '
