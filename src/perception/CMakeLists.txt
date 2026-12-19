@@ -32,4 +32,12 @@ install(TARGETS perception_node
   DESTINATION lib/${PROJECT_NAME}
 )
 
+if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_nms test/test_nms.cpp)
+  target_compile_features(test_nms PRIVATE cxx_std_17)
+  target_include_directories(test_nms PRIVATE include ${OpenCV_INCLUDE_DIRS})
+  target_link_libraries(test_nms ${OpenCV_LIBS})
+endif()
+
 ament_package()
