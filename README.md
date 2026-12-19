@@ -1,5 +1,7 @@
 # R.A.I.S — Robot search and follow
 
+[![ci](https://github.com/eiffis/R.A.I.S/actions/workflows/ci.yml/badge.svg)](https://github.com/eiffis/R.A.I.S/actions/workflows/ci.yml)
+
 A ROS 2 robot that explores an unknown warehouse in simulation, and will then find a target with its camera and follow it.
 
 ## Demo
