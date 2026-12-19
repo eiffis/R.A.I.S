@@ -145,10 +145,12 @@ docker run --rm -it --network host -v ~/models:/root/models rais
 
 `--network host` lets the ROS 2 nodes in the container talk to Isaac Sim running on the host. The model is mounted from `~/models`, as in the [Model](#model) section.
 
-RViz needs a display that the container does not have, so it exits at start. The other nodes keep running. To run the unit tests in the image:
+RViz does not work in the container, which has no display: it exits at start and the other nodes keep running. To see the map and the robot, run RViz on the host. With `--network host` it should see the topics of the container.
+
+To run the unit tests in the image:
 
 ```bash
-docker run --rm rais bash -c '. /opt/ros/jazzy/setup.bash && cd /ws && colcon test --packages-select navigation --ctest-args -R test_frontier && colcon test-result --verbose'
+docker run --rm rais bash -c '. /opt/ros/jazzy/setup.bash && cd /ws && colcon test --packages-select navigation perception --ctest-args -R "test_frontier|test_nms" && colcon test-result --verbose'
 ```
 
 ## Known limitations
