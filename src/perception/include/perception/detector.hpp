@@ -6,19 +6,16 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
+
 #include <vector>
 
 #include <onnxruntime_cxx_api.h>
 #include <opencv2/imgproc.hpp>
+#include "perception/nms.hpp"
 
 namespace perception
 {
-
-struct Detection
-{
-  cv::Rect2f box;
-  float score;
-};
 
 class Detector
 {
@@ -88,31 +85,11 @@ public:
       const float y = (data[count + i] - padY) / scale - h / 2;
       candidates.push_back({cv::Rect2f(x, y, w, h) & image, score});
     }
-    return suppress(candidates);
+    return suppress(std::move(candidates), _maxOverlap);
   }
 
 private:
   static constexpr int SIZE = 640;
-
-  std::vector<Detection> suppress(std::vector<Detection>& candidates) const
-  {
-    std::sort(candidates.begin(), candidates.end(),
-      [](const Detection& a, const Detection& b) {return a.score > b.score;});
-
-    std::vector<Detection> kept;
-    for (const auto& candidate : candidates) {
-      const bool duplicate = std::any_of(kept.begin(), kept.end(), [&](const Detection& other) {
-          const float common = (candidate.box & other.box).area();
-          const float total = candidate.box.area() + other.box.area() - common;
-          return total > 0 && common / total > _maxOverlap;
-        });
-      if (!duplicate) {
-        kept.push_back(candidate);
-      }
-    }
-    return kept;
-  }
-
   int _targetClass;
   float _minScore;
   float _maxOverlap;
