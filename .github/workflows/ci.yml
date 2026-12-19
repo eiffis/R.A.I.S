@@ -9,6 +9,9 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     container: ros:jazzy
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
 
@@ -30,3 +33,8 @@ jobs:
           . /opt/ros/jazzy/setup.bash
           colcon build --event-handlers console_direct+
 
+      - name: Test
+        run: |
+          . /opt/ros/jazzy/setup.bash
+          colcon test --packages-select navigation --ctest-args -R test_frontier --event-handlers console_direct+
+          colcon test-result --verbose
