@@ -1,0 +1,32 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    container: ros:jazzy
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install ONNX Runtime
+        run: |
+          apt-get update
+          apt-get install -y curl
+          curl -LO https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-linux-x64-1.32.0.tgz
+          tar xzf onnxruntime-linux-x64-1.32.0.tgz
+          mv onnxruntime-linux-x64-1.32.0 "$HOME/onnxruntime"
+
+      - name: Install ROS dependencies
+        run: |
+          rosdep update
+          rosdep install --from-paths src --ignore-src -y
+
+      - name: Build
+        run: |
+          . /opt/ros/jazzy/setup.bash
+          colcon build --event-handlers console_direct+
+
