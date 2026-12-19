@@ -134,6 +134,23 @@ The perception node is started by the same launch file.
 
 If you press **Stop** in Isaac Sim, restart the launch file: the simulation clock goes back to zero and the ROS nodes reject the older transforms. Use **Pause** instead.
 
+## Docker
+
+The `Dockerfile` builds the whole workspace on top of `ros:jazzy`: the ROS dependencies, ONNX Runtime and both packages. You still need Isaac Sim and the model on the host.
+
+```bash
+docker build -t rais .
+docker run --rm -it --network host -v ~/models:/root/models rais
+```
+
+`--network host` lets the ROS 2 nodes in the container talk to Isaac Sim running on the host. The model is mounted from `~/models`, as in the [Model](#model) section.
+
+RViz needs a display that the container does not have, so it exits at start. The other nodes keep running. To run the unit tests in the image:
+
+```bash
+docker run --rm rais bash -c '. /opt/ros/jazzy/setup.bash && cd /ws && colcon test --packages-select navigation --ctest-args -R test_frontier && colcon test-result --verbose'
+```
+
 ## Known limitations
 
 - The robot can still get stuck in tight spaces, for example near the trailer in the warehouse scene.
