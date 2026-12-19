@@ -8,33 +8,25 @@ on:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    container: ros:jazzy
-    defaults:
-      run:
-        shell: bash
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install ONNX Runtime
-        run: |
-          apt-get update
-          apt-get install -y curl
-          curl -LO https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-linux-x64-1.32.0.tgz
-          tar xzf onnxruntime-linux-x64-1.32.0.tgz
-          mv onnxruntime-linux-x64-1.32.0 "$HOME/onnxruntime"
+      - uses: docker/setup-buildx-action@v3
 
-      - name: Install ROS dependencies
-        run: |
-          rosdep update
-          rosdep install --from-paths src --ignore-src -y
-
-      - name: Build
-        run: |
-          . /opt/ros/jazzy/setup.bash
-          colcon build --event-handlers console_direct+
+      - name: Build the image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: rais:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
 
       - name: Test
         run: |
-          . /opt/ros/jazzy/setup.bash
-          colcon test --packages-select navigation --ctest-args -R test_frontier --event-handlers console_direct+
-          colcon test-result --verbose
+          docker run --rm rais:ci bash -c '
+            . /opt/ros/jazzy/setup.bash
+            cd /ws
+            colcon test --packages-select navigation --ctest-args -R test_frontier --event-handlers console_direct+
+            colcon test-result --verbose
+          '
